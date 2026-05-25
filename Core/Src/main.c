@@ -19,7 +19,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
-
+#include "arm_math.h"
+#include "stdio.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
@@ -32,6 +33,14 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define FILTER_TAP_NUM 50
+/* USER CODE BEGIN 4 */
+#ifdef __GNUC__
+#define PUTCHAR_PROTOTYPE int __io_putchar(int ch)
+#else
+#define PUTCHAR_PROTOTYPE int fputc(int ch, FILE *f)
+#endif
+
 
 /* USER CODE END PD */
 
@@ -63,7 +72,9 @@ const osSemaphoreAttr_t adcSem_attributes = {
   .name = "adcSem"
 };
 /* USER CODE BEGIN PV */
-
+arm_fir_instance_f32 FIR_Inst;               // FIR 濾波器實例結構體
+float32_t firState[FILTER_TAP_NUM + 1 - 1];   // 演算法內部使用的狀態快取區
+float32_t firCoeffs[FILTER_TAP_NUM];          // 濾波器係數
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -83,7 +94,20 @@ void StartDefaultTask(void *argument);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+PUTCHAR_PROTOTYPE
+{
+  /* 透過 UART1 傳送一個字元，超時時間設為 0xFFFF */
+  /* &huart1 是 CubeMX 自動生成的 UART1 控制結構體 */
+  HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
+  return ch;
+}
 
+int _write(int file, char *ptr, int len)
+{
+  /* 為了提高效率，也可以直接在這裡批次傳送字串 */
+  HAL_UART_Transmit(&huart1, (uint8_t *)ptr, len, 0xFFFF);
+  return len;
+}
 /* USER CODE END 0 */
 
 /**
@@ -122,7 +146,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
-
+  arm_fir_init_f32(&FIR_Inst, FILTER_TAP_NUM, (float32_t *)&firCoeffs[0], &firState[0], 1);
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -721,9 +745,23 @@ void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
   /* Infinite loop */
+  float32_t inputSample;
+  float32_t outputSample;
+  printf("Hello World!\r\n");
   for(;;)
   {
-    osDelay(1);
+    // 1. 獲取原始訊號（範例：假設來自 ADC 或是感測器）
+    // inputSample = (float32_t)HAL_ADC_GetValue(&hadc1); 
+    inputSample = get_sensor_data(); 
+
+    // 2. 呼叫 CMSIS-DSP FIR 濾波函式 (每次處理 1 個採樣點)
+    arm_fir_f32(&FIR_Inst, &inputSample, &outputSample, 1);
+
+    // 3. 此時 outputSample 就是濾波後的乾淨低通訊號
+    // 你可以將它丟進 DAC 輸出，或是透過串口傳輸到電腦看波形
+    printf("%f,%f\r\n", inputSample, outputSample);
+
+    osDelay(1); // 配合你的採樣頻率（例如 1ms 採樣一次 = 1kHz 採樣率）
   }
   /* USER CODE END 5 */
 }
